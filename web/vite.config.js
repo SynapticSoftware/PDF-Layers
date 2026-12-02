@@ -8,6 +8,10 @@ const pdfRoot = resolve('node_modules/pdfjs-dist');
 
 export default defineConfig({
   base: './',
+  server: {
+    port: 5179,
+    strictPort: true
+  },
   plugins: [
     react(),
     {

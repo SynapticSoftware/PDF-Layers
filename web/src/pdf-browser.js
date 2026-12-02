@@ -76,11 +76,11 @@ export async function savePng(page, config, sheet) {
 }
 
 /**
- * Builds a PDF of page images, each page shrunk to fit the sheet size if it is larger.
+ * Builds a PDF of page images, each page shrunk to fit the sheet size if one is given and the page is larger.
  * @param {object} pdf The pdf.js document.
  * @param {object} config The layer visibility to render with.
  * @param {number | null} pageNumber One page to export, or null for all pages.
- * @param {{ width: number, height: number }} sheet Largest output page size in inches.
+ * @param {{ width: number, height: number } | null} sheet Largest output page size in inches, or null to keep page sizes.
  * @param {number} dpi Requested image resolution.
  * @param {(number: number, total: number) => void} onProgress Called before each page.
  * @returns {Promise<{ bytes: Uint8Array, reduced: number }>} The PDF and how many pages got a lower resolution.

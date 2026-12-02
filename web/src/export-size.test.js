@@ -34,3 +34,9 @@ test('flattened PDF pages lower their resolution only when the image would be to
   assert.deepEqual(large.pixels, [Math.round(24 * large.dpi), Math.round(36 * large.dpi)]);
   assert.deepEqual([large.width / inch, large.height / inch], [24, 36]);
 });
+
+test('without a sheet the page keeps its size', () => {
+  const plan = planRaster(36 * inch, 48 * inch, null, 150, false);
+  assert.deepEqual([plan.width / inch, plan.height / inch], [36, 48]);
+  assert.deepEqual(plan.pixels, [5400, 7200]);
+});

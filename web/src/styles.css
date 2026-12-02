@@ -239,8 +239,29 @@ h1, h2, p { margin: 0; }
 .drop-card h2 { font-size: clamp(1.48rem, 2.5vw, 1.95rem); font-weight: 800; letter-spacing: -.04em; }
 .drop-card p { margin: 9px auto 21px; color: var(--muted); font-size: 1rem; line-height: 1.5; }
 .drop-actions { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
-.page-frame { position: absolute; display: grid; place-items: center; inset: 16px; overflow: hidden; }
-.page-frame canvas { display: block; width: 0; height: 0; box-shadow: 0 10px 36px #0008; }
+.page-scroll { position: absolute; inset: 0; overflow: auto; scrollbar-gutter: stable; user-select: none; }
+.page-scroll:focus-visible { outline: 2px solid #f6d651; outline-offset: -2px; }
+.page-scroll.zoomed { cursor: grab; }
+.page-scroll.panning { cursor: grabbing; }
+.page-sizer { display: grid; place-items: center; width: max-content; min-width: 100%; min-height: 100%; }
+.page-sheet { position: relative; background: #fff; box-shadow: 0 10px 36px #0008; }
+.page-sheet canvas { display: block; width: 100%; height: 100%; }
+.page-sheet .page-detail { position: absolute; }
+.page-sheet .page-detail[hidden] { display: none; }
+.zoom-controls {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #38383f;
+  border-radius: 9px;
+  background: #19191cee;
+  box-shadow: 0 8px 24px #0008;
+}
+.zoom-level { min-width: 3.4em; text-align: center; font-size: .8125rem; font-weight: 720; color: #dcdce1; font-variant-numeric: tabular-nums; }
 .drop-overlay {
   position: absolute;
   display: grid;
@@ -289,7 +310,6 @@ dialog p { color: var(--muted); margin-bottom: 18px; }
     padding: 22px clamp(16px, 3vw, 42px) 24px;
   }
   .stage { min-height: 480px; padding: 26px; }
-  .page-frame { inset: 24px; }
   .layer-list { max-height: 320px; }
 }
 @media (min-width: 691px) and (max-width: 900px) {

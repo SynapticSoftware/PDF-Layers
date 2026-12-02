@@ -8,11 +8,13 @@ import '@fontsource-variable/manrope';
 import { EXPORT_SIZES, PNG_DPI, planRaster, sheetName } from './export-size';
 import { ALL_SHOWN, listedLayers, openingLayerKinds } from './layer-filters';
 import { LayerListMenu } from './LayerListMenu';
+import { PageViewer } from './PageViewer';
 import { useLayerKinds } from './useLayerKinds';
 import './styles.css';
 
 const assets = import.meta.env.BASE_URL;
 const pdfTools = () => import('./pdf-browser');
+const ORIGINAL_SIZE = 'original';
 const formats = [
   { value: 'flattened', label: 'Flattened PDF' },
   { value: 'layered', label: 'Layered PDF' },
@@ -64,63 +66,6 @@ function LayerBadges({ id, kinds }) {
   </span>;
 }
 
-function PageCanvas({ page, config, revision, onError }) {
-  const frame = useRef(null);
-  const canvas = useRef(null);
-  const [size, setSize] = useState(null);
-
-  useEffect(() => {
-    const observe = new ResizeObserver(([box]) => {
-      const { width, height } = box.contentRect;
-      setSize((current) => current?.width === width && current?.height === height
-        ? current : { width, height });
-    });
-    observe.observe(frame.current);
-    return () => observe.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!size) return;
-    const original = page.getViewport({ scale: 1 });
-    const fit = Math.min(size.width / original.width, size.height / original.height);
-    if (!(fit > 0)) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const viewport = page.getViewport({ scale: fit * dpr });
-    const buffer = document.createElement('canvas');
-    buffer.width = Math.ceil(viewport.width);
-    buffer.height = Math.ceil(viewport.height);
-    const task = page.render({
-      canvas: buffer, viewport, background: '#ffffff',
-      optionalContentConfigPromise: Promise.resolve(config),
-    });
-    let current = true;
-    task.promise.then(() => {
-      if (!current) return;
-      const target = canvas.current;
-      target.width = buffer.width;
-      target.height = buffer.height;
-      target.style.width = buffer.width / dpr + 'px';
-      target.style.height = buffer.height / dpr + 'px';
-      target.getContext('2d').drawImage(buffer, 0, 0);
-    }).catch((error) => {
-      if (current && error.name !== 'RenderingCancelledException') {
-        onError('This page could not be previewed. ' + error.message);
-      }
-    }).finally(() => {
-      buffer.width = buffer.height = 0;
-    });
-    return () => {
-      current = false;
-      task.cancel();
-    };
-  }, [page, config, revision, size, onError]);
-
-  return <div ref={frame} className="page-frame">
-    <canvas ref={canvas} aria-label={'PDF page ' + page.pageNumber} role="img" />
-  </div>;
-}
-
 function PasswordDialog({ prompt, onCancel }) {
   const dialog = useRef(null);
   useEffect(() => { dialog.current.showModal(); }, []);
@@ -158,7 +103,8 @@ function App() {
   const [scope, setScope] = useState('page');
   const [format, setFormat] = useState('png');
   const [dpi, setDpi] = useState(String(PNG_DPI));
-  const [maxSize, setMaxSize] = useState('Arch D');
+  const [pngSize, setPngSize] = useState('Arch D');
+  const [pdfSize, setPdfSize] = useState(ORIGINAL_SIZE);
   const [shownKinds, setShownKinds] = useState(ALL_SHOWN);
   const input = useRef(null);
   const activeOpen = useRef(null);
@@ -166,7 +112,8 @@ function App() {
   const page = pageData?.session === session && pageData.number === pageNumber ? pageData : null;
   const busy = loading || saving;
   const selectedScope = format === 'png' ? 'page' : scope;
-  const sheet = EXPORT_SIZES.find((size) => size.name === maxSize);
+  const maxSize = format === 'png' ? pngSize : pdfSize;
+  const sheet = EXPORT_SIZES.find((size) => size.name === maxSize) ?? null;
   const kinds = useLayerKinds(session);
   const listed = page ? listedLayers(page.layers, kinds ?? {}, shownKinds) : [];
   const layerIds = listed.map(([id]) => id);
@@ -398,7 +345,7 @@ function App() {
         </div>
 
         <div className={'stage' + (dragging ? ' dragging' : '')}>
-          {page && <PageCanvas key={pageNumber + ':' + session.name}
+          {page && <PageViewer key={pageNumber + ':' + session.name}
             page={page.pdfPage} config={session.config} revision={revision} onError={setError} />}
           {!session && !loading && <div className="drop-card">
             <div className="drop-icon"><Upload size={27} strokeWidth={1.65} aria-hidden="true" /></div>
@@ -443,10 +390,14 @@ function App() {
           onChange={setDpi} disabled={!session || busy || format === 'png'}
           options={['150', '300', '600'].map((value) => ({ value, label: value + ' dpi' }))} />}
         {format !== 'layered' && <Select label="Max size" value={maxSize}
-          onChange={setMaxSize} disabled={!session || busy}
-          options={EXPORT_SIZES.map((size) => ({
-            value: size.name, label: size.name + ' (' + size.width + ' × ' + size.height + ' in)',
-          }))} />}
+          onChange={format === 'png' ? setPngSize : setPdfSize} disabled={!session || busy}
+          options={[
+            // PNG stays within Arch D, which keeps a 300 dpi image inside the browser's canvas limits.
+            ...(format === 'png' ? [] : [{ value: ORIGINAL_SIZE, label: 'Original size' }]),
+            ...EXPORT_SIZES.map((size) => ({
+              value: size.name, label: size.name + ' (' + size.width + ' × ' + size.height + ' in)',
+            })),
+          ]} />}
         {page && <SizeSummary page={page.pdfPage} format={format} sheet={sheet} dpi={dpi} />}
         {format === 'layered' && <p className="export-note">Keeps layers and your visibility settings.</p>}
         <button className="button primary export-button" disabled={!page || busy} onClick={() => void save()}>

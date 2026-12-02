@@ -49,11 +49,11 @@ export function sheetName(width, height) {
 }
 
 /**
- * Works out the size of a page image: the page is shrunk to fit inside the sheet,
- * keeping its proportions, and never enlarged.
+ * Works out the size of a page image: the page is shrunk to fit inside the sheet, if one is
+ * given, keeping its proportions, and never enlarged.
  * @param {number} width Page width in points.
  * @param {number} height Page height in points.
- * @param {{ width: number, height: number }} sheet Largest allowed size in inches.
+ * @param {{ width: number, height: number } | null} sheet Largest allowed size in inches, or null to keep the page size.
  * @param {number} dpi Requested image resolution.
  * @param {boolean} limitPixels Lower the resolution of very large images, as flattened PDFs need.
  * @returns {{ width: number, height: number, pixels: [number, number], dpi: number }}
@@ -61,7 +61,7 @@ export function sheetName(width, height) {
  */
 export function planRaster(width, height, sheet, dpi, limitPixels) {
   const [short, long] = sides(width, height);
-  const fit = Math.min(1, sheet.width * POINTS_PER_INCH / short, sheet.height * POINTS_PER_INCH / long);
+  const fit = sheet ? Math.min(1, sheet.width * POINTS_PER_INCH / short, sheet.height * POINTS_PER_INCH / long) : 1;
   const outWidth = width * fit;
   const outHeight = height * fit;
   const outDpi = limitPixels ? Math.min(

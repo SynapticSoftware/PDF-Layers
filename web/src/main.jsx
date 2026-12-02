@@ -2,9 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   Check, ChevronDown, Download, FileText, FolderOpen, Layers3,
-  LoaderCircle, LockKeyhole, ShieldCheck, Upload,
+  Files, LoaderCircle, Lock, LockKeyhole, ShieldCheck, Square, SquareCheckBig, Upload,
 } from 'lucide-react';
 import '@fontsource-variable/manrope';
+import { EXPORT_SIZES, PNG_DPI, planRaster, sheetName } from './export-size';
+import { ALL_SHOWN, listedLayers, openingLayerKinds } from './layer-filters';
+import { LayerListMenu } from './LayerListMenu';
+import { useLayerKinds } from './useLayerKinds';
 import './styles.css';
 
 const assets = import.meta.env.BASE_URL;
@@ -27,6 +31,37 @@ function Select({ label, value, options, disabled, onChange }) {
       <ChevronDown size={15} aria-hidden="true" />
     </span>
   </label>;
+}
+
+const formatInches = (points) => Number((points / 72).toFixed(2));
+
+function SizeSummary({ page, format, sheet, dpi }) {
+  const { width, height } = page.getViewport({ scale: 1 });
+  const original = formatInches(width) + ' × ' + formatInches(height) + ' in · ' + (sheetName(width, height) ?? 'Custom size');
+  const plan = format === 'layered' ? null
+    : planRaster(width, height, sheet, format === 'png' ? PNG_DPI : Number(dpi), format === 'flattened');
+  return <dl className="size-summary" aria-label="Page and export size">
+    <div><dt>Page size</dt><dd>{original}</dd></div>
+    {plan && <div>
+      <dt>Export size</dt>
+      <dd>{formatInches(plan.width) + ' × ' + formatInches(plan.height) + ' in · '
+        + plan.pixels.map((value) => value.toLocaleString()).join(' × ') + ' px'}</dd>
+    </div>}
+  </dl>;
+}
+
+function LayerBadges({ id, kinds }) {
+  const locked = kinds?.locked.ids?.has(id);
+  const pageCount = kinds?.shared.ids?.has(id) && kinds.shared.pageCounts.get(id);
+  if (!locked && !pageCount) return null;
+  return <span className="layer-badges">
+    {locked && <span role="img" aria-label="Locked" title="Locked">
+      <Lock size={14} aria-hidden="true" />
+    </span>}
+    {pageCount && <span role="img" aria-label={'Shared across ' + pageCount + ' pages'} title={'On ' + pageCount + ' pages'}>
+      <Files size={14} aria-hidden="true" />
+    </span>}
+  </span>;
 }
 
 function PageCanvas({ page, config, revision, onError }) {
@@ -120,15 +155,23 @@ function App() {
   const [saving, setSaving] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [prompt, setPrompt] = useState(null);
-  const [scope, setScope] = useState('all');
-  const [format, setFormat] = useState('flattened');
-  const [dpi, setDpi] = useState('300');
+  const [scope, setScope] = useState('page');
+  const [format, setFormat] = useState('png');
+  const [dpi, setDpi] = useState(String(PNG_DPI));
+  const [maxSize, setMaxSize] = useState('Arch D');
+  const [shownKinds, setShownKinds] = useState(ALL_SHOWN);
   const input = useRef(null);
   const activeOpen = useRef(null);
   const dragDepth = useRef(0);
   const page = pageData?.session === session && pageData.number === pageNumber ? pageData : null;
   const busy = loading || saving;
   const selectedScope = format === 'png' ? 'page' : scope;
+  const sheet = EXPORT_SIZES.find((size) => size.name === maxSize);
+  const kinds = useLayerKinds(session);
+  const listed = page ? listedLayers(page.layers, kinds ?? {}, shownKinds) : [];
+  const layerIds = listed.map(([id]) => id);
+  const visibleLayers = listed.filter(([, group]) => group.visible).length;
+  const unlisted = (page?.layers.length ?? 0) - listed.length;
 
   const browse = () => input.current.click();
 
@@ -156,7 +199,10 @@ function App() {
       const pdf = await attempt.task.promise;
       const config = await pdf.getOptionalContentConfig();
       if (activeOpen.current !== attempt) return;
-      setSession({ pdf, task: attempt.task, config, bytes, name: file.name, protectedPdf, layers: new Map() });
+      setSession({
+        pdf, task: attempt.task, config, bytes, name: file.name, protectedPdf,
+        layers: new Map(), kinds: openingLayerKinds(config),
+      });
       setPageNumber(1);
       setPageData(null);
       if (protectedPdf && format === 'layered') setFormat('flattened');
@@ -215,8 +261,8 @@ function App() {
     setPageNumber(number);
   }
 
-  function toggleLayer(id, visible) {
-    session.config.setVisibility(id, visible);
+  function setLayersVisible(ids, visible) {
+    for (const id of ids) session.config.setVisibility(id, visible);
     setRevision((version) => version + 1);
     setError('');
   }
@@ -232,13 +278,13 @@ function App() {
     try {
       const { download, flattenPdf, saveLayered, savePng } = await pdfTools();
       if (format === 'png') {
-        download(await savePng(page.pdfPage, session.config), base + suffix + '.png');
+        download(await savePng(page.pdfPage, session.config, sheet), base + suffix + '.png');
       } else if (format === 'layered') {
         const bytes = await saveLayered(session.bytes, session.config, onlyPage);
         download(new Blob([bytes], { type: 'application/pdf' }), base + suffix + '-layered.pdf');
       } else {
         const { bytes, reduced } = await flattenPdf(
-          session.pdf, session.config, onlyPage, Number(dpi),
+          session.pdf, session.config, onlyPage, sheet, Number(dpi),
           (number, total) => setStatus('Flattening page ' + number + ' of ' + total + '…'),
         );
         download(new Blob([bytes], { type: 'application/pdf' }), base + suffix + '-flattened.pdf');
@@ -300,46 +346,39 @@ function App() {
     </header>
 
     <div className="workspace">
-      <aside className="sidebar" aria-label="PDF controls">
-        <section className="layers-panel" aria-labelledby="layers-heading">
-          <div className="section-heading">
-            <Layers3 size={19} aria-hidden="true" />
-            <h2 id="layers-heading">Layers</h2>
-            {page && <span className="count">{page.layers.length}</span>}
-          </div>
-          {!session && <p className="aside-note">Open a PDF to see its layers.</p>}
-          {session && !page && <p className="aside-note">Reading page layers…</p>}
-          {page?.layers.length === 0 && <p className="aside-note">This page has no layers.</p>}
-          {!!page?.layers.length && <div className="layer-list">
-            {page.layers.map(([id, group]) => <label className="layer-row" key={id}>
-              <input type="checkbox" checked={group.visible} disabled={busy}
-                onChange={(event) => toggleLayer(id, event.currentTarget.checked)} />
-              <span className="checkbox-mark"><Check size={13} strokeWidth={3} aria-hidden="true" /></span>
-              <span>{group.name || 'Layer ' + id}</span>
-            </label>)}
+      <aside className="panel layers-panel" aria-labelledby="layers-heading">
+        <div className="section-heading">
+          <Layers3 size={19} aria-hidden="true" />
+          <h2 id="layers-heading">Layers</h2>
+          {page && <span className="count">{listed.length}</span>}
+          {!!page?.layers.length && <div className="layer-actions" role="group" aria-label="Select layers on this page">
+            <button className="button icon-button text-button" disabled={busy || visibleLayers === layerIds.length}
+              aria-label="Select all layers" title="Select all" onClick={() => setLayersVisible(layerIds, true)}>
+              <SquareCheckBig size={17} aria-hidden="true" />
+            </button>
+            <button className="button icon-button text-button" disabled={busy || visibleLayers === 0}
+              aria-label="Select no layers" title="Select none" onClick={() => setLayersVisible(layerIds, false)}>
+              <Square size={17} aria-hidden="true" />
+            </button>
+            <LayerListMenu shown={shownKinds} kinds={kinds} disabled={busy}
+              onToggle={(key) => setShownKinds((shown) => ({ ...shown, [key]: !shown[key] }))} />
           </div>}
-        </section>
-
-        <section className="export-panel" aria-labelledby="export-heading">
-          <div className="section-heading">
-            <Download size={18} aria-hidden="true" />
-            <h2 id="export-heading">Export</h2>
-          </div>
-          <Select label="Pages" value={selectedScope} onChange={setScope} disabled={!session || busy || format === 'png'}
-            options={[{ value: 'all', label: 'All pages' }, { value: 'page', label: 'Current page' }]} />
-          <Select label="Format" value={format} onChange={setFormat} disabled={!session || busy}
-            options={formats.map((item) => ({
-              ...item, disabled: item.value === 'layered' && session?.protectedPdf,
-            }))} />
-          {format !== 'layered' && <Select label="Resolution" value={format === 'png' ? '300' : dpi}
-            onChange={setDpi} disabled={!session || busy || format === 'png'}
-            options={['150', '300', '600'].map((value) => ({ value, label: value + ' dpi' }))} />}
-          {format === 'layered' && <p className="export-note">Keeps layers and your visibility settings.</p>}
-          <button className="button primary export-button" disabled={!page || busy} onClick={() => void save()}>
-            {saving ? <LoaderCircle size={17} className="spinner" aria-hidden="true" /> : <Download size={17} aria-hidden="true" />}
-            {saving ? 'Preparing download' : 'Download'}
-          </button>
-        </section>
+        </div>
+        {!session && <p className="aside-note">Open a PDF to see its layers.</p>}
+        {session && !page && <p className="aside-note">Reading page layers…</p>}
+        {page?.layers.length === 0 && <p className="aside-note">This page has no layers.</p>}
+        {unlisted > 0 && <p className="aside-note">
+          {unlisted === 1 ? '1 layer is' : unlisted + ' layers are'} hidden by the list settings.
+        </p>}
+        {listed.length > 0 && <div className="layer-list">
+          {listed.map(([id, group]) => <label className="layer-row" key={id}>
+            <input type="checkbox" checked={group.visible} disabled={busy}
+              onChange={(event) => setLayersVisible([id], event.currentTarget.checked)} />
+            <span className="checkbox-mark"><Check size={13} strokeWidth={3} aria-hidden="true" /></span>
+            <span>{group.name || 'Layer ' + id}</span>
+            <LayerBadges id={id} kinds={kinds} />
+          </label>)}
+        </div>}
       </aside>
 
       <main className="viewer" aria-label="PDF preview">
@@ -388,6 +427,33 @@ function App() {
         {error ? <p className="message error" role="alert">{error}</p>
           : status && <p className="message" role="status">{status}</p>}
       </main>
+
+      <aside className="panel export-panel" aria-labelledby="export-heading">
+        <div className="section-heading">
+          <Download size={18} aria-hidden="true" />
+          <h2 id="export-heading">Export</h2>
+        </div>
+        <Select label="Format" value={format} onChange={setFormat} disabled={!session || busy}
+          options={formats.map((item) => ({
+            ...item, disabled: item.value === 'layered' && session?.protectedPdf,
+          }))} />
+        <Select label="Pages" value={selectedScope} onChange={setScope} disabled={!session || busy || format === 'png'}
+          options={[{ value: 'all', label: 'All pages' }, { value: 'page', label: 'Current page' }]} />
+        {format !== 'layered' && <Select label="Resolution" value={format === 'png' ? String(PNG_DPI) : dpi}
+          onChange={setDpi} disabled={!session || busy || format === 'png'}
+          options={['150', '300', '600'].map((value) => ({ value, label: value + ' dpi' }))} />}
+        {format !== 'layered' && <Select label="Max size" value={maxSize}
+          onChange={setMaxSize} disabled={!session || busy}
+          options={EXPORT_SIZES.map((size) => ({
+            value: size.name, label: size.name + ' (' + size.width + ' × ' + size.height + ' in)',
+          }))} />}
+        {page && <SizeSummary page={page.pdfPage} format={format} sheet={sheet} dpi={dpi} />}
+        {format === 'layered' && <p className="export-note">Keeps layers and your visibility settings.</p>}
+        <button className="button primary export-button" disabled={!page || busy} onClick={() => void save()}>
+          {saving ? <LoaderCircle size={17} className="spinner" aria-hidden="true" /> : <Download size={17} aria-hidden="true" />}
+          {saving ? 'Preparing download' : 'Download'}
+        </button>
+      </aside>
     </div>
     {prompt && <PasswordDialog key={String(prompt.incorrect)} prompt={prompt} onCancel={cancelPassword} />}
   </div>;

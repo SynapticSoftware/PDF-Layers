@@ -9,8 +9,6 @@ import {
   PDFRef,
 } from 'pdf-lib';
 
-export const PNG_DPI = 300;
-
 export function pageLayerIds(operators, beginMarkedContentProps) {
   const groups = new Set();
   const visit = (item) => {
@@ -34,6 +32,27 @@ export function pageLayerIds(operators, beginMarkedContentProps) {
 
 const name = PDFName.of;
 const optionalContent = name('OCProperties');
+// pdf.js names a layer by its object reference, e.g. "12R", with the generation appended when not 0.
+const layerId = (ref) => ref.objectNumber + 'R' + (ref.generationNumber || '');
+
+/**
+ * Reads which layers the PDF's default layer settings mark as locked. pdf.js does not read this list.
+ * @param {Uint8Array} bytes The PDF file.
+ * @returns {Promise<Set<string> | null>} The locked layer ids, or null when the PDF is encrypted and cannot be read.
+ */
+export async function lockedLayerIds(bytes) {
+  let doc;
+  try {
+    doc = await PDFDocument.load(bytes, { updateMetadata: false });
+  } catch (error) {
+    if (error instanceof EncryptedPDFError) return null;
+    throw error;
+  }
+  const locked = doc.catalog.lookupMaybe(optionalContent, PDFDict)
+    ?.lookupMaybe(name('D'), PDFDict)
+    ?.lookupMaybe(name('Locked'), PDFArray);
+  return new Set((locked?.asArray() ?? []).filter((ref) => ref instanceof PDFRef).map(layerId));
+}
 
 function applyLayerVisibility(doc, config) {
   if (config.hasInitialVisibility) return;
@@ -47,7 +66,7 @@ function applyLayerVisibility(doc, config) {
   const edited = config.serializable.groupState;
   for (const groupRef of groups.asArray()) {
     if (!(groupRef instanceof PDFRef)) continue;
-    const id = groupRef.objectNumber + 'R' + (groupRef.generationNumber || '');
+    const id = layerId(groupRef);
     const group = config.getGroup(id);
     if (!group) continue;
     (group.visible ? visible : hidden).push(groupRef);
@@ -89,13 +108,6 @@ export async function saveLayered(bytes, config, pageNumber = null) {
   const layers = source.catalog.get(optionalContent);
   if (layers) output.catalog.set(optionalContent, copier.copy(layers));
   return output.save({ updateFieldAppearances: false });
-}
-
-export function rasterSize(width, height, dpi) {
-  return [
-    Math.max(1, Math.round(width * dpi / 72)),
-    Math.max(1, Math.round(height * dpi / 72)),
-  ];
 }
 
 function crc32(bytes) {

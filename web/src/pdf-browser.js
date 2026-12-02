@@ -1,7 +1,8 @@
 import * as pdfjs from 'pdfjs-dist';
 import { PDFDocument } from 'pdf-lib';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { pageLayerIds, PNG_DPI, pngWithResolution, rasterSize } from './pdf-format';
+import { PNG_DPI, planRaster } from './export-size';
+import { pageLayerIds, pngWithResolution } from './pdf-format';
 export { saveLayered } from './pdf-format';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -36,18 +37,13 @@ function canvasToPng(canvas) {
   });
 }
 
-async function rasterize(page, config, dpi, capLargePages) {
+async function rasterize(page, config, sheet, dpi, limitPixels) {
   const viewport = page.getViewport({ scale: 1 });
-  const requested = dpi / 72;
-  const scale = capLargePages ? Math.min(
-    requested,
-    Math.sqrt(32_000_000 / (viewport.width * viewport.height)),
-    12000 / Math.max(viewport.width, viewport.height),
-  ) : requested;
+  const plan = planRaster(viewport.width, viewport.height, sheet, dpi, limitPixels);
   const canvas = document.createElement('canvas');
-  [canvas.width, canvas.height] = rasterSize(viewport.width, viewport.height, scale * 72);
+  [canvas.width, canvas.height] = plan.pixels;
   if (canvas.width * canvas.height > 100_000_000 || Math.max(canvas.width, canvas.height) > 32767) {
-    throw new Error('This page exceeds the browser image size limit at 300 dpi.');
+    throw new Error('This page is too large to export as an image. Choose a smaller size.');
   }
   const transform = [canvas.width / viewport.width, 0, 0, canvas.height / viewport.height, 0, 0];
   try {
@@ -58,21 +54,38 @@ async function rasterize(page, config, dpi, capLargePages) {
 
     return {
       blob: await canvasToPng(canvas),
-      width: viewport.width,
-      height: viewport.height,
-      reduced: scale < requested,
+      width: plan.width,
+      height: plan.height,
+      reduced: plan.dpi < dpi,
     };
   } finally {
     canvas.width = canvas.height = 0;
   }
 }
 
-export async function savePng(page, config) {
-  const { blob } = await rasterize(page, config, PNG_DPI, false);
+/**
+ * Renders one page as a 300 dpi PNG, shrunk to fit the sheet size if it is larger.
+ * @param {object} page The pdf.js page.
+ * @param {object} config The layer visibility to render with.
+ * @param {{ width: number, height: number }} sheet Largest output size in inches.
+ * @returns {Promise<Blob>} The PNG, tagged with its print resolution.
+ */
+export async function savePng(page, config, sheet) {
+  const { blob } = await rasterize(page, config, sheet, PNG_DPI, false);
   return pngWithResolution(new Uint8Array(await blob.arrayBuffer()), PNG_DPI);
 }
 
-export async function flattenPdf(pdf, config, pageNumber, dpi, onProgress) {
+/**
+ * Builds a PDF of page images, each page shrunk to fit the sheet size if it is larger.
+ * @param {object} pdf The pdf.js document.
+ * @param {object} config The layer visibility to render with.
+ * @param {number | null} pageNumber One page to export, or null for all pages.
+ * @param {{ width: number, height: number }} sheet Largest output page size in inches.
+ * @param {number} dpi Requested image resolution.
+ * @param {(number: number, total: number) => void} onProgress Called before each page.
+ * @returns {Promise<{ bytes: Uint8Array, reduced: number }>} The PDF and how many pages got a lower resolution.
+ */
+export async function flattenPdf(pdf, config, pageNumber, sheet, dpi, onProgress) {
   const output = await PDFDocument.create();
   const first = pageNumber ?? 1;
   const last = pageNumber ?? pdf.numPages;
@@ -80,7 +93,7 @@ export async function flattenPdf(pdf, config, pageNumber, dpi, onProgress) {
   for (let number = first; number <= last; number++) {
     onProgress(number - first + 1, last - first + 1);
     const page = await pdf.getPage(number);
-    const raster = await rasterize(page, config, dpi, true);
+    const raster = await rasterize(page, config, sheet, dpi, true);
     const pageImage = await output.embedPng(await raster.blob.arrayBuffer());
     const { width, height } = raster;
     output.addPage([width, height]).drawImage(pageImage, { x: 0, y: 0, width, height });

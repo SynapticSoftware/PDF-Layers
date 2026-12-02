@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { PDFDocument, PDFDict, PDFName } from 'pdf-lib';
+import { PDFArray, PDFDocument, PDFDict, PDFName } from 'pdf-lib';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { pageLayerIds, pngWithResolution, rasterSize, saveLayered } from './pdf-format.js';
+import { lockedLayerIds, pageLayerIds, pngWithResolution, saveLayered } from './pdf-format.js';
 
 const sample = new URL('../public/sample.pdf', import.meta.url);
 const fontDirectory = new URL('../node_modules/pdfjs-dist/standard_fonts/', import.meta.url).pathname;
@@ -58,9 +58,7 @@ test('layered export preserves group references and visibility for one or all pa
   }
 });
 
-test('300 dpi PNG preserves pixels and receives the correct physical resolution', async () => {
-  assert.deepEqual(rasterSize(612, 792, 300), [2550, 3300]);
-  assert.deepEqual(rasterSize(96, 144, 300), [400, 600]);
+test('PNG resolution tag preserves pixels and records the physical resolution', async () => {
   const icon = await readFile(new URL('../public/icon.png', import.meta.url));
   const changed = new Uint8Array(await pngWithResolution(icon, 300).arrayBuffer());
   const read = new DataView(changed.buffer);
@@ -69,4 +67,14 @@ test('300 dpi PNG preserves pixels and receives the correct physical resolution'
   assert.equal(read.getUint32(45), 11811);
   assert.equal(changed[49], 1);
   assert.deepEqual(changed.subarray(16, 24), new Uint8Array(icon.subarray(16, 24)));
+});
+
+test('locked layers are read from the default layer settings', async () => {
+  const bytes = await readFile(sample);
+  assert.deepEqual([...await lockedLayerIds(bytes)], []);
+  const doc = await PDFDocument.load(bytes);
+  const properties = doc.catalog.lookup(PDFName.of('OCProperties'), PDFDict);
+  const furniture = properties.lookup(PDFName.of('OCGs'), PDFArray).get(1);
+  properties.lookup(PDFName.of('D'), PDFDict).set(PDFName.of('Locked'), doc.context.obj([furniture]));
+  assert.deepEqual([...await lockedLayerIds(await doc.save())], [furniture.objectNumber + 'R']);
 });
